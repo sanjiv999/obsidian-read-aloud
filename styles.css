@@ -1,0 +1,371 @@
+/* Read Aloud — Floating Mini-Player (Desktop & iOS/Mobile) */
+
+.read-aloud-hidden-audio {
+	position: fixed;
+	width: 0;
+	height: 0;
+	opacity: 0;
+	pointer-events: none;
+}
+
+.read-aloud-player {
+	position: fixed;
+	left: 50%;
+	bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+	transform: translateX(-50%);
+	z-index: var(--layer-popover, 50);
+	width: min(440px, calc(100vw - 24px));
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	font-family: var(--font-interface);
+	transition: opacity 160ms ease, transform 160ms ease;
+}
+
+.is-mobile .read-aloud-player {
+	/* Stay cleanly above Obsidian's mobile bottom toolbar */
+	bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+	width: calc(100vw - 20px);
+	max-width: 460px;
+}
+
+.read-aloud-player.is-hidden,
+.read-aloud-speed-drawer.is-hidden,
+.read-aloud-error-row.is-hidden {
+	display: none;
+}
+
+/* Main Floating Card */
+.read-aloud-card {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 16px;
+	box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+	overflow: hidden;
+	backdrop-filter: blur(14px);
+	-webkit-backdrop-filter: blur(14px);
+}
+
+/* Top clickable progress hairline */
+.read-aloud-progress-track {
+	width: 100%;
+	height: 4px;
+	background: var(--background-modifier-border);
+	cursor: pointer;
+	position: relative;
+}
+
+.read-aloud-progress-fill {
+	height: 100%;
+	width: 0%;
+	background: var(--interactive-accent);
+	transition: width 220ms ease;
+}
+
+/* Inline Error Row */
+.read-aloud-error-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 12px;
+	background: rgba(239, 68, 68, 0.12);
+	border-bottom: 1px solid rgba(239, 68, 68, 0.28);
+	font-size: 12px;
+	color: var(--text-error, #ef4444);
+}
+
+.read-aloud-error-text {
+	flex: 1;
+	line-height: 1.35;
+}
+
+.read-aloud-error-actions {
+	display: flex;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.read-aloud-error-btn {
+	font-size: 11px;
+	font-weight: 600;
+	padding: 4px 8px;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+	cursor: pointer;
+}
+
+/* Top Context Row */
+.read-aloud-top-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 10px 2px 12px;
+}
+
+.read-aloud-engine-badge {
+	flex-shrink: 0;
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.01em;
+	padding: 3px 8px;
+	border-radius: 999px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-muted);
+	cursor: pointer;
+	line-height: 1.3;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.read-aloud-engine-badge.is-gemini {
+	border-color: var(--interactive-accent);
+	color: var(--text-accent);
+}
+
+.read-aloud-engine-badge:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.read-aloud-snippet {
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+	background: transparent;
+	border: none;
+	padding: 2px 4px;
+	margin: 0;
+	font-size: 12.5px;
+	color: var(--text-muted);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+	box-shadow: none;
+}
+
+.read-aloud-snippet:hover {
+	color: var(--text-normal);
+}
+
+.read-aloud-counter {
+	flex-shrink: 0;
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-faint);
+}
+
+/* Controls Row */
+.read-aloud-controls-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 4px 12px 10px 12px;
+	gap: 8px;
+}
+
+.read-aloud-transport {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.read-aloud-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 36px;
+	height: 36px;
+	padding: 0;
+	border-radius: 10px;
+	border: none;
+	background: transparent;
+	color: var(--text-normal);
+	cursor: pointer;
+	box-shadow: none;
+	transition: background-color 120ms ease, opacity 120ms ease;
+}
+
+.read-aloud-close-btn {
+	width: 28px;
+	height: 28px;
+	color: var(--text-muted);
+}
+
+.read-aloud-icon-btn:hover:not(:disabled) {
+	background: var(--background-modifier-hover);
+}
+
+.read-aloud-icon-btn:disabled {
+	opacity: 0.35;
+	cursor: default;
+}
+
+.read-aloud-play-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 42px;
+	height: 42px;
+	padding: 0;
+	border-radius: 999px;
+	border: none;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	cursor: pointer;
+	box-shadow: 0 3px 10px rgba(0, 0, 0, 0.18);
+	transition: transform 100ms ease, background-color 120ms ease;
+}
+
+.read-aloud-play-btn:hover {
+	background: var(--interactive-accent-hover);
+}
+
+.read-aloud-play-btn:active {
+	transform: scale(0.95);
+}
+
+.read-aloud-play-btn.is-loading svg {
+	animation: read-aloud-spin 900ms linear infinite;
+}
+
+@keyframes read-aloud-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+/* Speed Pill */
+.read-aloud-right-controls {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.read-aloud-speed-pill {
+	min-width: 56px;
+	height: 34px;
+	padding: 0 12px;
+	border-radius: 999px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-normal);
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.read-aloud-speed-pill:hover,
+.read-aloud-speed-pill.is-open {
+	border-color: var(--interactive-accent);
+	color: var(--text-accent);
+}
+
+/* Inline Speed Drawer */
+.read-aloud-speed-drawer {
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 14px;
+	padding: 10px 12px;
+	box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.read-aloud-speed-presets {
+	display: grid;
+	grid-template-columns: repeat(7, minmax(0, 1fr));
+	gap: 4px;
+}
+
+.read-aloud-speed-chip {
+	height: 30px;
+	padding: 0 4px;
+	border-radius: 8px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	color: var(--text-muted);
+	font-size: 11.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+	transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.read-aloud-speed-chip:hover {
+	color: var(--text-normal);
+	background: var(--background-modifier-hover);
+}
+
+.read-aloud-speed-chip.is-active {
+	background: var(--interactive-accent);
+	border-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.read-aloud-speed-fine {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.read-aloud-step-btn {
+	width: 30px;
+	height: 30px;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+}
+
+.read-aloud-speed-slider {
+	flex: 1;
+	accent-color: var(--interactive-accent);
+}
+
+.read-aloud-speed-readout {
+	min-width: 44px;
+	text-align: right;
+	font-size: 12.5px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-normal);
+}
+
+/* Settings screen speed label */
+.read-aloud-setting-speed-value {
+	min-width: 42px;
+	text-align: right;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--text-accent);
+	margin-left: 8px;
+}
+
+/* Larger touch targets on mobile */
+.is-mobile .read-aloud-icon-btn {
+	width: 40px;
+	height: 40px;
+}
+
+.is-mobile .read-aloud-play-btn {
+	width: 46px;
+	height: 46px;
+}
+
+.is-mobile .read-aloud-speed-pill {
+	height: 38px;
+	padding: 0 14px;
+}
+
+.is-mobile .read-aloud-speed-chip {
+	height: 34px;
+	font-size: 12px;
+}
