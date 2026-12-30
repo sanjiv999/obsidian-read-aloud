@@ -13,7 +13,6 @@ export function getDeviceNativeVoiceURI(settings: ReadAloudSettings): string {
 	const value = Platform.isMobile
 		? settings.nativeVoiceURIMobile
 		: settings.nativeVoiceURIDesktop;
-	// Fallback to legacy field only if per-device value hasn't been touched
 	return value !== undefined ? value : settings.nativeVoiceURI || "";
 }
 
@@ -86,28 +85,17 @@ export class WebSpeechEngine implements TTSEngine {
 	private currentCallbacks: TTSEngineCallbacks | null = null;
 	private isPaused = false;
 	private isPlaying = false;
-	private primed = false;
 	private cachedVoices: SpeechSynthesisVoice[] = [];
+	private speakDelayTimer: number | null = null;
 
 	constructor(getSettings: () => ReadAloudSettings) {
 		this.getSettings = getSettings;
 	}
 
 	prepareOnUserGesture(): void {
+		// Note: Do NOT speak a dummy blank utterance here and do NOT run a competing
+		// <audio> loop alongside speechSynthesis — both cause iOS WKWebView speech freezes.
 		ensurePlaybackAudioSession();
-		if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-
-		if (!this.primed) {
-			this.primed = true;
-			try {
-				// Prime the iOS WKWebView speech bridge synchronously on tap
-				const blank = new SpeechSynthesisUtterance("");
-				blank.volume = 0;
-				window.speechSynthesis.speak(blank);
-			} catch {
-				// Ignore priming errors
-			}
-		}
 	}
 
 	async refreshVoices(): Promise<SpeechSynthesisVoice[]> {
@@ -139,23 +127,24 @@ export class WebSpeechEngine implements TTSEngine {
 		}
 
 		const gen = ++this.generation;
-		this.cancelSynth();
+		const hadActiveSpeech = this.cancelSynth();
 
 		if (this.cachedVoices.length === 0) {
 			this.cachedVoices = await loadSystemVoices(700);
 		}
 		if (gen !== this.generation) return;
 
-		this.speakCurrentChunk(gen);
+		// Crucial iOS WKWebView fix: calling speechSynthesis.speak() synchronously in the
+		// same tick after cancel() deadlocks Apple's speech engine. Yield briefly if cancelled.
+		this.scheduleSpeakCurrentChunk(gen, hadActiveSpeech ? 110 : 0);
 	}
 
 	pause(): void {
 		if (!this.isPlaying && !this.isPaused) return;
 		this.generation++;
+		this.clearPendingSpeakTimer();
 		this.isPlaying = false;
 		this.isPaused = true;
-		// Cancel rather than synth.pause() because iOS WKWebView's pause/resume
-		// frequently locks up; resuming cleanly restarts the current short sentence.
 		this.cancelSynth();
 		this.currentCallbacks?.onStatusChange("paused");
 	}
@@ -165,7 +154,8 @@ export class WebSpeechEngine implements TTSEngine {
 		this.currentSpeed = clampRate(speed);
 		this.isPaused = false;
 		const gen = ++this.generation;
-		this.speakCurrentChunk(gen);
+		const hadActiveSpeech = this.cancelSynth();
+		this.scheduleSpeakCurrentChunk(gen, hadActiveSpeech ? 110 : 30);
 	}
 
 	setSpeed(speed: number): void {
@@ -173,16 +163,17 @@ export class WebSpeechEngine implements TTSEngine {
 		if (Math.abs(nextSpeed - this.currentSpeed) < 0.001) return;
 		this.currentSpeed = nextSpeed;
 
-		// Web Speech cannot change rate mid-utterance; restart the current short sentence immediately
+		// Web Speech cannot change rate mid-utterance; cleanly restart the short sentence after a tiny yield
 		if (this.isPlaying && !this.isPaused && this.currentCallbacks) {
 			const gen = ++this.generation;
 			this.cancelSynth();
-			this.speakCurrentChunk(gen);
+			this.scheduleSpeakCurrentChunk(gen, 110);
 		}
 	}
 
 	stop(): void {
 		this.generation++;
+		this.clearPendingSpeakTimer();
 		this.isPlaying = false;
 		this.isPaused = false;
 		this.currentCallbacks = null;
@@ -196,25 +187,54 @@ export class WebSpeechEngine implements TTSEngine {
 	async testVoice(sampleText: string, speed: number): Promise<void> {
 		this.prepareOnUserGesture();
 		this.cachedVoices = await loadSystemVoices(800);
-		this.cancelSynth();
+		const hadActive = this.cancelSynth();
 
-		const utterance = new SpeechSynthesisUtterance(sampleText);
-		utterance.rate = clampRate(speed);
-		const voice = this.resolveSelectedVoice();
-		if (voice) {
-			utterance.voice = voice;
-			utterance.lang = voice.lang;
-		}
-
-		this.activeUtterance = utterance;
-		window.__readAloudUtterance = utterance;
-		utterance.onend = () => {
-			if (this.activeUtterance === utterance) {
-				this.activeUtterance = null;
-				window.__readAloudUtterance = null;
+		const run = () => {
+			const synth = window.speechSynthesis;
+			if (synth.paused) {
+				try {
+					synth.resume();
+				} catch {
+					// Ignore
+				}
 			}
+			const utterance = new SpeechSynthesisUtterance(sampleText);
+			utterance.rate = clampRate(speed);
+			const voice = this.resolveSelectedVoice();
+			if (voice) {
+				utterance.voice = voice;
+				utterance.lang = voice.lang;
+			}
+
+			this.activeUtterance = utterance;
+			window.__readAloudUtterance = utterance;
+			utterance.onend = () => {
+				if (this.activeUtterance === utterance) {
+					this.activeUtterance = null;
+					window.__readAloudUtterance = null;
+				}
+			};
+			synth.speak(utterance);
 		};
-		window.speechSynthesis.speak(utterance);
+
+		if (hadActive) {
+			window.setTimeout(run, 110);
+		} else {
+			run();
+		}
+	}
+
+	private scheduleSpeakCurrentChunk(gen: number, delayMs: number): void {
+		this.clearPendingSpeakTimer();
+		if (delayMs <= 0) {
+			this.speakCurrentChunk(gen);
+			return;
+		}
+		this.speakDelayTimer = window.setTimeout(() => {
+			this.speakDelayTimer = null;
+			if (gen !== this.generation) return;
+			this.speakCurrentChunk(gen);
+		}, delayMs);
 	}
 
 	private speakCurrentChunk(gen: number): void {
@@ -223,6 +243,15 @@ export class WebSpeechEngine implements TTSEngine {
 		if (!chunk || !callbacks) return;
 
 		const synth = window.speechSynthesis;
+		// Unstick iOS WebKit if synth got wedged in paused state
+		if (synth.paused) {
+			try {
+				synth.resume();
+			} catch {
+				// Ignore
+			}
+		}
+
 		const utterance = new SpeechSynthesisUtterance(chunk.text);
 		utterance.rate = this.currentSpeed;
 		utterance.pitch = 1.0;
@@ -255,7 +284,6 @@ export class WebSpeechEngine implements TTSEngine {
 
 		utterance.onerror = (event: SpeechSynthesisErrorEvent) => {
 			if (gen !== this.generation) return;
-			// "canceled" and "interrupted" happen routinely during skips/pauses
 			if (event.error === "canceled" || event.error === "interrupted") {
 				return;
 			}
@@ -264,11 +292,10 @@ export class WebSpeechEngine implements TTSEngine {
 			window.__readAloudUtterance = null;
 			callbacks.onStatusChange(
 				"error",
-				`Native TTS error (${event.error || "unknown"}). Try switching voice or using Gemini TTS.`
+				`Native TTS error (${event.error || "unknown"}). Try tapping Play again or using Gemini TTS.`
 			);
 		};
 
-		// Report playing immediately as well (some iOS versions delay onstart)
 		this.isPlaying = true;
 		callbacks.onStatusChange("playing");
 		synth.speak(utterance);
@@ -283,10 +310,26 @@ export class WebSpeechEngine implements TTSEngine {
 		return resolveVoiceSelection(voices, uri, preferredLang);
 	}
 
-	private cancelSynth(): void {
+	private clearPendingSpeakTimer(): void {
+		if (this.speakDelayTimer !== null) {
+			window.clearTimeout(this.speakDelayTimer);
+			this.speakDelayTimer = null;
+		}
+	}
+
+	/**
+	 * Cancels active/queued utterances and returns true if speechSynthesis was busy
+	 * (indicating iOS needs a short delay before the next speak() call).
+	 */
+	private cancelSynth(): boolean {
+		let wasBusy = false;
 		try {
 			if (typeof window !== "undefined" && "speechSynthesis" in window) {
-				window.speechSynthesis.cancel();
+				const synth = window.speechSynthesis;
+				wasBusy = Boolean(synth.speaking || synth.pending || synth.paused || this.activeUtterance);
+				if (wasBusy) {
+					synth.cancel();
+				}
 			}
 		} catch {
 			// Ignore cancel errors
@@ -295,6 +338,7 @@ export class WebSpeechEngine implements TTSEngine {
 		if (typeof window !== "undefined") {
 			window.__readAloudUtterance = null;
 		}
+		return wasBusy;
 	}
 }
 

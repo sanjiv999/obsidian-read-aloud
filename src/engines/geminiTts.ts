@@ -122,12 +122,21 @@ export class GeminiTTSEngine implements TTSEngine {
 		this.isPaused = false;
 
 		const audio = this.ensureAudioElement();
-		audio.pause();
-
-		callbacks.onStatusChange("loading");
 
 		// Kick off lookahead prefetch for upcoming chunks immediately
 		this.prefetchUpcoming(chunks, index + 1);
+
+		// Fast path (CRITICAL for iOS lock-screen continuity):
+		// If this chunk is already prefetched in memory, swap src & play synchronously
+		// without calling pause() or awaiting — keeps iOS's background audio session unbroken.
+		const cachedUrl = this.getCachedBlobUrl(chunk.text);
+		if (cachedUrl) {
+			this.playBlobUrl(audio, cachedUrl, gen, callbacks);
+			return;
+		}
+
+		audio.pause();
+		callbacks.onStatusChange("loading");
 
 		try {
 			const blobUrl = await this.getOrSynthesize(chunk.text);
@@ -281,16 +290,21 @@ export class GeminiTTSEngine implements TTSEngine {
 		}
 	}
 
-	private async getOrSynthesize(text: string): Promise<string> {
+	private getCachedBlobUrl(text: string): string | null {
 		const key = this.makeCacheKey(text);
 		const cached = this.cache.get(key);
-		if (cached) {
-			// Refresh LRU order
-			this.cache.delete(key);
-			this.cache.set(key, cached);
-			return cached.blobUrl;
-		}
+		if (!cached) return null;
+		// Refresh LRU order
+		this.cache.delete(key);
+		this.cache.set(key, cached);
+		return cached.blobUrl;
+	}
 
+	private async getOrSynthesize(text: string): Promise<string> {
+		const cachedUrl = this.getCachedBlobUrl(text);
+		if (cachedUrl) return cachedUrl;
+
+		const key = this.makeCacheKey(text);
 		const existingPromise = this.inFlight.get(key);
 		if (existingPromise) {
 			return existingPromise;

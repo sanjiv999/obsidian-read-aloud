@@ -1,7 +1,7 @@
 {
 	"id": "sanjiv-read-aloud",
 	"name": "Read Aloud (Native & Gemini)",
-	"version": "1.1.2",
+	"version": "1.1.3",
 	"minAppVersion": "1.4.0",
 	"description": "Read the active Markdown note aloud from your cursor with variable speed, lock-screen background playback, and both Native (iOS/System) and Gemini AI text-to-speech.",
 	"author": "Sanjiv Mehta",

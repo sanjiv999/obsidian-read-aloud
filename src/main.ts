@@ -40,6 +40,7 @@ export default class ReadAloudPlugin extends Plugin {
 	private activeSourceMarkdown = "";
 	private activeBaseOffset = 0;
 	private activeBaseLine = 0;
+	private lastCursorAnchorLine: number | null = null;
 	private savePosTimer: number | null = null;
 
 	async onload(): Promise<void> {
@@ -206,10 +207,15 @@ export default class ReadAloudPlugin extends Plugin {
 			})
 		);
 
-		// Persist reading position immediately when screen locks or app backgrounds
+		// Persist reading position immediately when screen locks or app backgrounds.
+		// For Native Web Speech, cleanly pause on lock so iOS doesn't silently kill speech
+		// and leave the player frozen in "playing" state upon unlock.
 		this.registerDomEvent(document, "visibilitychange", () => {
 			if (document.visibilityState === "hidden") {
 				void this.flushSavedPositionNow();
+				if (this.settings.engine === "native" && this.state.status === "playing") {
+					this.pausePlayback();
+				}
 			}
 		});
 
@@ -321,7 +327,7 @@ export default class ReadAloudPlugin extends Plugin {
 	}
 
 	async testNativeVoice(): Promise<void> {
-		this.lockScreen.startKeepAliveOnUserGesture();
+		this.lockScreen.pauseKeepAlive();
 		await this.nativeEngine.testVoice(
 			"Hello! This is your device's native voice reading from Obsidian.",
 			this.settings.speed
@@ -349,14 +355,22 @@ export default class ReadAloudPlugin extends Plugin {
 
 		const view = this.getActiveMarkdownView();
 
-		// If paused on the exact same note and user hasn't selected new text, simply resume
+		// If paused on the exact same note, resume ONLY if user hasn't selected new text
+		// and hasn't intentionally moved their cursor to a different line.
 		if (
 			this.state.status === "paused" &&
 			this.state.chunks.length > 0 &&
 			(!view || view.file?.path === this.state.notePath)
 		) {
 			const hasNewSelection = (view?.editor?.getSelection().trim().length ?? 0) > 0;
-			if (!hasNewSelection) {
+			const currentLine = view?.editor?.getCursor()?.line ?? null;
+			const cursorMoved =
+				this.settings.startFromCursorByDefault &&
+				currentLine !== null &&
+				this.lastCursorAnchorLine !== null &&
+				currentLine !== this.lastCursorAnchorLine;
+
+			if (!hasNewSelection && !cursorMoved) {
 				await this.resumePlayback();
 				return;
 			}
@@ -379,7 +393,7 @@ export default class ReadAloudPlugin extends Plugin {
 		if (this.state.status === "playing" || this.state.status === "loading") {
 			this.pausePlayback();
 		} else if (this.state.status === "paused") {
-			void this.resumePlayback();
+			void this.handleSmartPlayPause();
 		} else if (this.state.chunks.length > 0) {
 			this.primeAudioOnGesture();
 			void this.playCurrentChunk();
@@ -470,6 +484,7 @@ export default class ReadAloudPlugin extends Plugin {
 		this.activeSourceMarkdown = sourceText;
 		this.activeBaseOffset = baseOffset;
 		this.activeBaseLine = baseLine;
+		this.lastCursorAnchorLine = editor?.getCursor()?.line ?? null;
 
 		this.state = {
 			status: "loading",
@@ -504,8 +519,15 @@ export default class ReadAloudPlugin extends Plugin {
 				this.state.errorMessage = errorMessage ?? null;
 
 				if (status === "playing") {
+					// Stop silent keep-alive once real speech audio is playing so two
+					// <audio> elements never compete on iOS WKWebView.
+					this.lockScreen.pauseKeepAlive();
 					this.lockScreen.updatePlaybackState("playing");
+				} else if (status === "loading" && this.settings.engine === "gemini") {
+					// Bridge brief network fetch gaps on iOS lock screen
+					this.lockScreen.startKeepAliveOnUserGesture();
 				} else if (status === "paused") {
+					this.lockScreen.pauseKeepAlive();
 					this.lockScreen.updatePlaybackState("paused");
 				} else if (status === "error") {
 					this.lockScreen.pauseKeepAlive();
@@ -639,15 +661,21 @@ export default class ReadAloudPlugin extends Plugin {
 			skipCodeBlocks: this.settings.skipCodeBlocks,
 			skipUrls: this.settings.skipUrls,
 			// Short sentence chunks for Native (fast speed change & iOS GC safety);
-			// rich paragraph chunks for Gemini (natural prosody & fewer API calls)
-			maxChunkChars: engine === "gemini" ? 650 : 240,
+			// rich paragraph chunks for Gemini (natural prosody & fewer lock-screen transitions)
+			maxChunkChars: engine === "gemini" ? 1100 : 240,
 			baseOffset,
 			baseLine
 		});
 	}
 
 	private primeAudioOnGesture(): void {
-		this.lockScreen.startKeepAliveOnUserGesture();
+		// Only run silent <audio> bridge for Gemini TTS; never run a competing <audio>
+		// element during Native speechSynthesis on iOS (causes speech stalls).
+		if (this.settings.engine === "gemini") {
+			this.lockScreen.startKeepAliveOnUserGesture();
+		} else {
+			this.lockScreen.pauseKeepAlive();
+		}
 		this.getActiveEngine().prepareOnUserGesture();
 	}
 
