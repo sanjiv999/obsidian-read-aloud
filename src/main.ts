@@ -234,6 +234,15 @@ export default class ReadAloudPlugin extends Plugin {
 			...(loaded || {}),
 			savedPositions: { ...(loaded?.savedPositions || {}) }
 		};
+		// Migrate legacy single nativeVoiceURI to desktop/mobile fields if unset
+		if (loaded?.nativeVoiceURI) {
+			if (loaded.nativeVoiceURIDesktop === undefined) {
+				this.settings.nativeVoiceURIDesktop = loaded.nativeVoiceURI;
+			}
+			if (loaded.nativeVoiceURIMobile === undefined) {
+				this.settings.nativeVoiceURIMobile = loaded.nativeVoiceURI;
+			}
+		}
 	}
 
 	async saveSettings(): Promise<void> {

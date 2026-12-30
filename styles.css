@@ -349,6 +349,55 @@
 	margin-left: 8px;
 }
 
+/* Settings voice inspector */
+.read-aloud-voice-inspector {
+	margin: 4px 0 18px 0;
+	padding: 8px 12px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	background: var(--background-secondary);
+	font-size: 12.5px;
+}
+
+.read-aloud-voice-inspector summary {
+	cursor: pointer;
+	font-weight: 500;
+	color: var(--text-muted);
+}
+
+.read-aloud-voice-note {
+	margin: 8px 0 10px 0;
+	line-height: 1.45;
+	color: var(--text-muted);
+}
+
+.read-aloud-voice-list {
+	max-height: 220px;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-top: 4px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.read-aloud-voice-row {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.read-aloud-voice-row-label {
+	font-weight: 500;
+	color: var(--text-normal);
+}
+
+.read-aloud-voice-row-uri {
+	font-size: 11px;
+	color: var(--text-faint);
+	word-break: break-all;
+}
+
 /* Larger touch targets on mobile */
 .is-mobile .read-aloud-icon-btn {
 	width: 40px;

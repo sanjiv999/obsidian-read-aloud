@@ -31,8 +31,12 @@ export interface ReadAloudSettings {
 	engine: TTSEngineType;
 	/** Remembered playback speed (0.5 - 3.0) */
 	speed: number;
-	/** Native Web Speech voice URI (empty = system default) */
+	/** Legacy shared voice URI (migrated to per-platform fields) */
 	nativeVoiceURI: string;
+	/** Native Web Speech voice URI on Desktop ("" = System Default, "__auto_best__" = Auto Best) */
+	nativeVoiceURIDesktop: string;
+	/** Native Web Speech voice URI on Mobile/iOS ("" = System Default, "__auto_best__" = Auto Best) */
+	nativeVoiceURIMobile: string;
 	/** Gemini API key (Google AI Studio) */
 	geminiApiKey: string;
 	/** Gemini TTS model name */
@@ -93,6 +97,8 @@ export const DEFAULT_SETTINGS: ReadAloudSettings = {
 	engine: "native",
 	speed: 1.0,
 	nativeVoiceURI: "",
+	nativeVoiceURIDesktop: "",
+	nativeVoiceURIMobile: "",
 	geminiApiKey: "",
 	geminiModel: "gemini-3.8-flash-lite-tts",
 	geminiCustomModel: "",

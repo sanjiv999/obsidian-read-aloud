@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { buildSpeechChunks, cleanInlineMarkdown, findChunkIndexForCursor } from "../src/markdownCleaner.ts";
 import { base64ToUint8Array, geminiInlineAudioToBlob, wrapPcm16AsWav } from "../src/lockScreenAudio.ts";
+import {
+	AUTO_BEST_VOICE_URI,
+	classifyVoice,
+	pickBestAvailableVoice,
+	resolveVoiceSelection,
+	sortVoicesForPicker
+} from "../src/voiceUtils.ts";
 
 test("strips YAML frontmatter, code blocks, wikilinks, and markdown formatting", () => {
 	const md = [
@@ -114,4 +121,34 @@ test("geminiInlineAudioToBlob handles both raw PCM and WAV responses", async () 
 	const wavBlob = geminiInlineAudioToBlob(wavBase64, "audio/wav");
 	assert.equal(wavBlob.type, "audio/wav");
 	assert.equal(wavBlob.size, wavBytes.byteLength);
+});
+
+test("classifies and sorts Apple Premium, Enhanced, Siri, and Eloquence/Novelty voices", () => {
+	const sampleVoices = [
+		{ name: "Albert", lang: "en-US", voiceURI: "com.apple.speech.synthesis.voice.Albert" },
+		{ name: "Eddy", lang: "en-US", voiceURI: "com.apple.eloquence.en-US.Eddy" },
+		{ name: "Samantha", lang: "en-US", voiceURI: "com.apple.voice.compact.en-US.Samantha" },
+		{ name: "Nicky", lang: "en-US", voiceURI: "com.apple.ttsbundle.siri_Nicky_en-US_compact" },
+		{ name: "Zoe (Premium)", lang: "en-US", voiceURI: "com.apple.voice.premium.en-US.Zoe" },
+		{ name: "Ava", lang: "en-US", voiceURI: "com.apple.voice.enhanced.en-US.Ava" }
+	];
+
+	assert.equal(classifyVoice(sampleVoices[4]).displayLabel, "★ Zoe (Premium · en-US)");
+	assert.equal(classifyVoice(sampleVoices[5]).displayLabel, "◆ Ava (Enhanced · en-US)");
+	assert.equal(classifyVoice(sampleVoices[3]).displayLabel, "✦ Nicky (Siri · en-US)");
+
+	const sorted = sortVoicesForPicker(sampleVoices, "en-US");
+	assert.deepEqual(
+		sorted.map((v) => v.cleanName),
+		["Zoe", "Ava", "Nicky", "Samantha", "Albert", "Eddy"]
+	);
+
+	// Auto-best picks Premium Zoe
+	assert.equal(pickBestAvailableVoice(sampleVoices, "en-US")?.voiceURI, "com.apple.voice.premium.en-US.Zoe");
+	assert.equal(
+		resolveVoiceSelection(sampleVoices, AUTO_BEST_VOICE_URI, "en-US")?.voiceURI,
+		"com.apple.voice.premium.en-US.Zoe"
+	);
+	// Empty URI returns null so iOS System Default is used
+	assert.equal(resolveVoiceSelection(sampleVoices, "", "en-US"), null);
 });

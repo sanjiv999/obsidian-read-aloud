@@ -1,8 +1,13 @@
-import { App, Notice, PluginSettingTab, Setting } from "obsidian";
-import { loadSystemVoices } from "./engines/webSpeech";
+import { App, Notice, Platform, PluginSettingTab, Setting } from "obsidian";
+import {
+	getDeviceNativeVoiceURI,
+	loadSystemVoices,
+	setDeviceNativeVoiceURI
+} from "./engines/webSpeech";
 import type ReadAloudPlugin from "./main";
 import { formatSpeed, roundSpeed } from "./playerBar";
 import { GEMINI_MODELS, GEMINI_VOICES, TTSEngineType } from "./types";
+import { AUTO_BEST_VOICE_URI, sortVoicesForPicker } from "./voiceUtils";
 
 export class ReadAloudSettingTab extends PluginSettingTab {
 	plugin: ReadAloudPlugin;
@@ -123,35 +128,50 @@ export class ReadAloudSettingTab extends PluginSettingTab {
 			);
 
 		// ── Native (iOS / System) Voice Settings ────────────────────────────────
-		containerEl.createEl("h3", { text: "Native voice (iOS / System)" });
+		const deviceTag = Platform.isMobile ? "Mobile / iOS" : "Desktop";
+		containerEl.createEl("h3", { text: `Native voice (${deviceTag})` });
 
 		const nativeVoiceSetting = new Setting(containerEl)
-			.setName("System voice")
+			.setName(`System voice for ${deviceTag}`)
 			.setDesc(
-				"Choose a voice installed on this device. On iOS, download Enhanced/Premium voices in Settings → Accessibility → Spoken Content → Voices."
+				"Saved separately for Desktop and Mobile so syncing your vault won't overwrite your iPhone voice. Premium (★), Enhanced (◆), and Siri (✦) voices appear at the top when iOS exposes them."
 			);
 
 		let voiceDropdownEl: HTMLSelectElement | null = null;
 		nativeVoiceSetting.addDropdown((dd) => {
 			voiceDropdownEl = dd.selectEl;
 			dd.addOption("", "System Default");
-			dd.setValue(this.plugin.settings.nativeVoiceURI);
+			dd.addOption(AUTO_BEST_VOICE_URI, "Auto — Best Downloaded (Premium / Enhanced / Siri)");
+			dd.setValue(getDeviceNativeVoiceURI(this.plugin.settings));
 			dd.onChange(async (value) => {
-				this.plugin.settings.nativeVoiceURI = value;
+				setDeviceNativeVoiceURI(this.plugin.settings, value);
 				await this.plugin.saveSettings();
 			});
 		});
 
-		nativeVoiceSetting.addButton((btn) =>
-			btn.setButtonText("Test").onClick(async () => {
-				await this.plugin.testNativeVoice();
-			})
-		);
+		const inspectorDetails = containerEl.createEl("details", {
+			cls: "read-aloud-voice-inspector"
+		});
+		const inspectorSummary = inspectorDetails.createEl("summary", {
+			text: "Inspect voices exposed by this device"
+		});
+		const inspectorNote = inspectorDetails.createEl("p", {
+			cls: "read-aloud-voice-note",
+			text: "Apple's iOS WebView blocks Personal Voice from all web/Obsidian plugins for privacy, and sometimes hides newly downloaded Premium voices from JavaScript until you force-quit and reopen Obsidian (or use System Default with your preferred voice selected in iOS Settings → Accessibility → Read & Speak → Voices). Note: iOS Siri voices appear under internal names like Aaron, Nicky, Martha, Gordon, or Quinn."
+		});
+		const inspectorList = inspectorDetails.createEl("div", {
+			cls: "read-aloud-voice-list"
+		});
 
-		// Populate system voices asynchronously (iOS loads them after initial render)
-		loadSystemVoices(800).then((voices) => {
+		const populateVoices = async (showNotice = false) => {
+			const voices = await loadSystemVoices(1000);
 			if (!voiceDropdownEl || !voiceDropdownEl.isConnected) return;
-			const current = this.plugin.settings.nativeVoiceURI;
+
+			const current = getDeviceNativeVoiceURI(this.plugin.settings);
+			const preferredLang =
+				(typeof navigator !== "undefined" && navigator.language) || "en-US";
+			const sorted = sortVoicesForPicker(voices, preferredLang);
+
 			voiceDropdownEl.empty();
 
 			const defOpt = document.createElement("option");
@@ -159,23 +179,91 @@ export class ReadAloudSettingTab extends PluginSettingTab {
 			defOpt.textContent = "System Default";
 			voiceDropdownEl.appendChild(defOpt);
 
-			// Sort English voices first, then alphabetically
-			const sorted = [...voices].sort((a, b) => {
-				const aEn = a.lang.toLowerCase().startsWith("en") ? 0 : 1;
-				const bEn = b.lang.toLowerCase().startsWith("en") ? 0 : 1;
-				if (aEn !== bEn) return aEn - bEn;
-				return a.name.localeCompare(b.name);
-			});
+			const autoOpt = document.createElement("option");
+			autoOpt.value = AUTO_BEST_VOICE_URI;
+			autoOpt.textContent = "Auto — Best Downloaded (Premium / Enhanced / Siri)";
+			voiceDropdownEl.appendChild(autoOpt);
 
-			for (const voice of sorted) {
+			for (const item of sorted) {
 				const opt = document.createElement("option");
-				opt.value = voice.voiceURI;
-				opt.textContent = `${voice.name} (${voice.lang})`;
+				opt.value = item.voice.voiceURI;
+				opt.textContent = item.displayLabel;
 				voiceDropdownEl.appendChild(opt);
 			}
 
+			// Preserve selection if present; otherwise keep value so user can see/change it
+			const hasCurrent =
+				current === "" ||
+				current === AUTO_BEST_VOICE_URI ||
+				sorted.some((item) => item.voice.voiceURI === current);
+			if (!hasCurrent && current) {
+				const missingOpt = document.createElement("option");
+				missingOpt.value = current;
+				missingOpt.textContent = `${current} (not exposed on this device)`;
+				voiceDropdownEl.appendChild(missingOpt);
+			}
 			voiceDropdownEl.value = current;
-		});
+
+			// Update diagnostics summary & list
+			const counts = { personal: 0, premium: 0, enhanced: 0, siri: 0 };
+			for (const item of sorted) {
+				if (item.tier === "personal") counts.personal++;
+				else if (item.tier === "premium") counts.premium++;
+				else if (item.tier === "enhanced") counts.enhanced++;
+				else if (item.tier === "siri") counts.siri++;
+			}
+			const summaryParts: string[] = [];
+			if (counts.personal > 0) summaryParts.push(`${counts.personal} Personal`);
+			if (counts.premium > 0) summaryParts.push(`${counts.premium} Premium`);
+			if (counts.enhanced > 0) summaryParts.push(`${counts.enhanced} Enhanced`);
+			if (counts.siri > 0) summaryParts.push(`${counts.siri} Siri`);
+			const tierSummary =
+				summaryParts.length > 0 ? `${summaryParts.join(" · ")} · ` : "";
+			inspectorSummary.textContent = `Inspect voices exposed by this device (${tierSummary}${sorted.length} total)`;
+
+			inspectorList.empty();
+			if (sorted.length === 0) {
+				inspectorList.createEl("div", {
+					cls: "read-aloud-voice-row",
+					text: "No voices reported yet. Tap Refresh or tap Test once to wake up iOS speech."
+				});
+			} else {
+				for (const item of sorted) {
+					const row = inspectorList.createEl("div", { cls: "read-aloud-voice-row" });
+					row.createEl("span", {
+						cls: "read-aloud-voice-row-label",
+						text: item.displayLabel
+					});
+					row.createEl("code", {
+						cls: "read-aloud-voice-row-uri",
+						text: item.voice.voiceURI
+					});
+				}
+			}
+
+			if (showNotice) {
+				new Notice(`Loaded ${sorted.length} system voices (${counts.premium} Premium, ${counts.enhanced} Enhanced, ${counts.siri} Siri).`, 3000);
+			}
+		};
+
+		nativeVoiceSetting.addButton((btn) =>
+			btn
+				.setIcon("refresh-cw")
+				.setTooltip("Refresh system voices")
+				.onClick(async () => {
+					await populateVoices(true);
+				})
+		);
+
+		nativeVoiceSetting.addButton((btn) =>
+			btn.setButtonText("Test").onClick(async () => {
+				await this.plugin.testNativeVoice();
+			})
+		);
+
+		// Keep inspectorNote referenced cleanly
+		void inspectorNote;
+		void populateVoices(false);
 
 		// ── Gemini AI TTS Settings ──────────────────────────────────────────────
 		containerEl.createEl("h3", { text: "Gemini AI TTS" });

@@ -1,5 +1,7 @@
+import { Platform } from "obsidian";
 import { ensurePlaybackAudioSession } from "../lockScreenAudio";
-import { ReadAloudSettings, SpeechChunk, TTSEngine, TTSEngineCallbacks } from "../types";
+import type { ReadAloudSettings, SpeechChunk, TTSEngine, TTSEngineCallbacks } from "../types";
+import { resolveVoiceSelection } from "../voiceUtils";
 
 declare global {
 	interface Window {
@@ -7,11 +9,27 @@ declare global {
 	}
 }
 
+export function getDeviceNativeVoiceURI(settings: ReadAloudSettings): string {
+	const value = Platform.isMobile
+		? settings.nativeVoiceURIMobile
+		: settings.nativeVoiceURIDesktop;
+	// Fallback to legacy field only if per-device value hasn't been touched
+	return value !== undefined ? value : settings.nativeVoiceURI || "";
+}
+
+export function setDeviceNativeVoiceURI(settings: ReadAloudSettings, uri: string): void {
+	if (Platform.isMobile) {
+		settings.nativeVoiceURIMobile = uri;
+	} else {
+		settings.nativeVoiceURIDesktop = uri;
+	}
+}
+
 /**
  * Loads available system/iOS voices reliably, handling the asynchronous
- * `voiceschanged` behavior on iOS Safari / WKWebView.
+ * `voiceschanged` race condition on iOS Safari / WKWebView with polling retries.
  */
-export function loadSystemVoices(timeoutMs = 700): Promise<SpeechSynthesisVoice[]> {
+export function loadSystemVoices(timeoutMs = 1200): Promise<SpeechSynthesisVoice[]> {
 	return new Promise((resolve) => {
 		if (typeof window === "undefined" || !("speechSynthesis" in window)) {
 			resolve([]);
@@ -26,9 +44,14 @@ export function loadSystemVoices(timeoutMs = 700): Promise<SpeechSynthesisVoice[
 		}
 
 		let settled = false;
+		let pollTimer: number | null = null;
+		let timeoutTimer: number | null = null;
+
 		const finish = () => {
 			if (settled) return;
 			settled = true;
+			if (pollTimer !== null) window.clearInterval(pollTimer);
+			if (timeoutTimer !== null) window.clearTimeout(timeoutTimer);
 			synth.removeEventListener?.("voiceschanged", onChanged);
 			resolve(synth.getVoices() || []);
 		};
@@ -41,7 +64,13 @@ export function loadSystemVoices(timeoutMs = 700): Promise<SpeechSynthesisVoice[
 		};
 
 		synth.addEventListener?.("voiceschanged", onChanged);
-		window.setTimeout(finish, timeoutMs);
+		pollTimer = window.setInterval(() => {
+			const voices = synth.getVoices();
+			if (voices && voices.length > 0) {
+				finish();
+			}
+		}, 120);
+		timeoutTimer = window.setTimeout(finish, timeoutMs);
 	});
 }
 
@@ -81,6 +110,11 @@ export class WebSpeechEngine implements TTSEngine {
 		}
 	}
 
+	async refreshVoices(): Promise<SpeechSynthesisVoice[]> {
+		this.cachedVoices = await loadSystemVoices(1000);
+		return this.cachedVoices;
+	}
+
 	async speak(
 		chunks: SpeechChunk[],
 		index: number,
@@ -108,7 +142,7 @@ export class WebSpeechEngine implements TTSEngine {
 		this.cancelSynth();
 
 		if (this.cachedVoices.length === 0) {
-			this.cachedVoices = await loadSystemVoices(500);
+			this.cachedVoices = await loadSystemVoices(700);
 		}
 		if (gen !== this.generation) return;
 
@@ -161,8 +195,7 @@ export class WebSpeechEngine implements TTSEngine {
 
 	async testVoice(sampleText: string, speed: number): Promise<void> {
 		this.prepareOnUserGesture();
-		const voices = await loadSystemVoices(500);
-		this.cachedVoices = voices;
+		this.cachedVoices = await loadSystemVoices(800);
 		this.cancelSynth();
 
 		const utterance = new SpeechSynthesisUtterance(sampleText);
@@ -242,12 +275,12 @@ export class WebSpeechEngine implements TTSEngine {
 	}
 
 	private resolveSelectedVoice(): SpeechSynthesisVoice | null {
-		const uri = this.getSettings().nativeVoiceURI;
-		if (!uri) return null;
-
+		const uri = getDeviceNativeVoiceURI(this.getSettings());
 		const voices =
 			this.cachedVoices.length > 0 ? this.cachedVoices : window.speechSynthesis.getVoices();
-		return voices.find((v) => v.voiceURI === uri) ?? voices.find((v) => v.name === uri) ?? null;
+		const preferredLang =
+			(typeof navigator !== "undefined" && navigator.language) || "en-US";
+		return resolveVoiceSelection(voices, uri, preferredLang);
 	}
 
 	private cancelSynth(): void {
