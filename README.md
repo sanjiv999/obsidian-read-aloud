@@ -52,13 +52,13 @@ This outputs the 3 files Obsidian needs:
    ```
 3. Create a new folder named:
    ```text
-   read-aloud
+   sanjiv-read-aloud
    ```
-4. Copy these 3 files into `<YourVault>/.obsidian/plugins/read-aloud/`:
+4. Copy these 3 files into `<YourVault>/.obsidian/plugins/sanjiv-read-aloud/`:
    - `main.js`
    - `manifest.json`
    - `styles.css`
-5. Wait a moment for iCloud / Obsidian Sync to sync the `.obsidian/plugins/read-aloud/` folder to your iPhone/iPad.
+5. Wait a moment for iCloud / Obsidian Sync to sync the `.obsidian/plugins/sanjiv-read-aloud/` folder to your iPhone/iPad.
    *(If using **Obsidian Sync**, make sure **Settings → Sync → Installed community plugins** is turned on.)*
 6. In Obsidian (on **both** Mac and iOS):
    - Go to **Settings → Community plugins** (enable Community plugins if not already on).
